@@ -46,7 +46,7 @@ struct Logo: View {
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             ClefB().fill(.white).frame(width: 19, height: 19)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
-            Text("radford").font(.system(size: 25, weight: .bold, design: .rounded))
+            Text("radford").font(.system(size: 26, design: .serif))
         }
         .accessibilityElement()
         .accessibilityLabel("Bradford")

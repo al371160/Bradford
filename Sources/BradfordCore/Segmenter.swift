@@ -40,6 +40,9 @@ public struct Segmenter {
         return done
     }
 
+    /// The sentence being spoken right now, once there is enough of it to read.
+    public var inProgress: [Float]? { voiced >= 5 ? current : nil }
+
     /// Ends the utterance in progress, if it holds enough speech.
     public mutating func flush() -> [Float]? {
         current += pending

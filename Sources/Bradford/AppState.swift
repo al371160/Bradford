@@ -98,12 +98,18 @@ final class AppState: ObservableObject {
     private let systemAudio = SystemAudioCapture()
     private var micRunning = false
     private var systemRunning = false
-    private var dictation: [Float] = []
     private var micSegments = Segmenter()
     private var systemSegments = Segmenter()
+    /// Phrases of the current dictation, transcribed while you are still talking.
+    private var cutter = PauseCutter()
+    private var pieces: [Task<String?, Never>] = []
     private var meetingNote: UUID?
     private var subtitleNote: UUID?
     private var captionClear: Task<Void, Never>?
+    private var drafting = false
+    private var lastDraft = Date.distantPast
+    /// Counts finished sentences, so a late draft never replaces its final caption.
+    private var sentence = 0
     private var systemSignalSeen = false
     /// Set when captions were started as a transcript, which is saved in any language.
     private var recording = false
@@ -133,7 +139,8 @@ final class AppState: ObservableObject {
     func toggleDictation() {
         if dictating { finishDictation(); return }
         guard ready(), !transcribing else { return }
-        dictation = []
+        cutter = PauseCutter()
+        pieces = []
         dictating = true
         syncCapture()
     }
@@ -212,7 +219,7 @@ final class AppState: ObservableObject {
 
         if needSystem && !systemRunning {
             do {
-                systemSegments = Segmenter()
+                systemSegments = Segmenter(pause: 0.4, maxSeconds: 6)
                 try systemAudio.start { samples in
                     DispatchQueue.main.async { MainActor.assumeIsolated { self.heardSystem(samples) } }
                 }
@@ -241,7 +248,7 @@ final class AppState: ObservableObject {
     private func heardMic(_ samples: [Float]) {
         meter.latestMic = Audio.rms(samples)
         meter.latestPitch = Audio.brightness(samples)
-        if dictating { dictation += samples }
+        if dictating { cutter.append(samples).forEach(transcribePiece) }
         if meetingOn { for utterance in micSegments.append(samples) { meetingLine(utterance, speaker: "You") } }
     }
 
@@ -252,6 +259,20 @@ final class AppState: ObservableObject {
         for utterance in systemSegments.append(samples) {
             if captionsOn { subtitle(utterance) }
             else if meetingOn { meetingLine(utterance, speaker: "Others") }
+        }
+        draft()
+    }
+
+    private func draft() {
+        guard captionsOn, !drafting, Date().timeIntervalSince(lastDraft) > 0.2,
+              let audio = systemSegments.inProgress else { return }
+        drafting = true
+        let now = sentence
+        Task {
+            defer { drafting = false; lastDraft = Date() }
+            guard let heard = await speech.transcribe(audio, language: language.code, draft: true) else { return }
+            let translated = await english(heard.text, from: heard.language)
+            if captionsOn, sentence == now { show(Caption(original: heard.text, english: translated ?? heard.text)) }
         }
     }
 
@@ -264,23 +285,39 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func transcribePiece(_ audio: [Float]) {
+        let language = dictationLanguage.code
+        pieces.append(Task {
+            guard let heard = await speech.transcribe(audio, language: language) else { return nil }
+            WordStream.shared.hear(heard.text)
+            return heard.text
+        })
+    }
+
     private func finishDictation() {
         dictating = false
         syncCapture()
-        let audio = dictation
-        dictation = []
+        // Only the words since the last pause are still left to transcribe.
+        transcribePiece(cutter.rest())
+        let waiting = pieces
+        pieces = []
         transcribing = true
         Task {
             defer { transcribing = false }
-            guard let result = await speech.transcribe(audio, language: dictationLanguage.code) else {
+            var heard: [String] = []
+            for piece in waiting {
+                if let text = await piece.value { heard.append(text) }
+            }
+            let text = Cleanup.dictation(heard.joined(separator: " "))
+            guard !text.isEmpty else {
                 flash("No speech was heard.")
                 return
             }
             // With Bradford in front and no text field focused there is nowhere to paste; the note is still saved.
             let nowhere = NSApp.isActive && !(NSApp.keyWindow?.firstResponder is NSText)
-            if !nowhere && !Paster.paste(result.text) { flash("Copied. Allow Accessibility so Bradford can paste for you.") }
-            let note = Store.shared.add(.dictation, title: String(result.text.prefix(40)))
-            Store.shared.append(result.text, to: note)
+            if !nowhere && !Paster.paste(text) { flash("Copied. Allow Accessibility so Bradford can paste for you.") }
+            let note = Store.shared.add(.dictation, title: String(text.prefix(40)))
+            Store.shared.append(text, to: note)
         }
     }
 
@@ -291,8 +328,10 @@ final class AppState: ObservableObject {
     private func subtitle(_ audio: [Float]) {
         // Captured now: the meeting may have ended by the time the text is ready.
         let meeting = meetingNote
+        sentence += 1
         Task {
             guard let heard = await speech.transcribe(audio, language: language.code) else { return }
+            WordStream.shared.hear(heard.text)
             let translated = await english(heard.text, from: heard.language)
             let text = translated ?? heard.text
             if translated == nil { flash("Translation is unavailable for this language. Showing the original.") }
@@ -301,11 +340,15 @@ final class AppState: ObservableObject {
             show(Caption(original: heard.text, english: text))
             let learn = saveSubtitles && translated != nil && heard.language != "en"
             if recording || learn {
-                if subtitleNote == nil {
+                if subtitleNote == nil || !Store.shared.notes.contains(where: { $0.id == subtitleNote }) {
                     subtitleNote = Store.shared.add(.subtitles, title: "Subtitles " + Date().formatted(date: .abbreviated, time: .shortened))
                 }
                 Store.shared.append(heard.language == "en" || translated == nil ? heard.text : "\(heard.text)\n\(text)", to: subtitleNote!)
-                if learn { Store.shared.save(SavedLine(original: heard.text, english: text, language: heard.language)) }
+                if learn {
+                    var line = SavedLine(original: heard.text, english: text, language: heard.language)
+                    line.note = subtitleNote
+                    Store.shared.save(line)
+                }
             }
         }
     }
@@ -325,6 +368,7 @@ final class AppState: ObservableObject {
         let source = speaker == "You" ? dictationLanguage : language
         Task {
             guard let heard = await speech.transcribe(audio, language: source.code) else { return }
+            WordStream.shared.hear(heard.text)
             Store.shared.append("\(speaker): \(heard.text)", to: note)
         }
     }

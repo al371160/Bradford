@@ -134,7 +134,7 @@ struct OverlayView: View {
         let on = state.captionsOn
         let width: CGFloat = !on ? 44 : primary == .captions ? 100 : 66
         let arrow = expanded && (tip == .captions || showSettings)
-        return surface(.captions, on: on, width: width + (arrow ? 30 : 0)) {
+        return surface(.captions, on: on, width: width + (arrow ? 39.5 : 0)) {
             HStack(spacing: 0) {
                 Button { state.toggleCaptions() } label: {
                     Group {
@@ -142,6 +142,8 @@ struct OverlayView: View {
                         else { Image(systemName: "translate").font(.system(size: 18)) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Matches the space right of the arrow: the wide translate icon needs 5.5pt more.
+                    .padding(.leading, arrow ? 5.5 : 0)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -149,6 +151,7 @@ struct OverlayView: View {
                 Button { showSettings.toggle() } label: {
                     Image(systemName: "chevron.up").font(.system(size: 12, weight: .bold))
                         .frame(width: arrow ? 30 : 0).frame(maxHeight: .infinity)
+                        .padding(.trailing, arrow ? 4 : 0)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

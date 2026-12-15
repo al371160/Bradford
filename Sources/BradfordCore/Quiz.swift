@@ -6,6 +6,8 @@ public struct SavedLine: Codable, Hashable, Identifiable {
     public var english: String
     public var language: String
     public var date = Date()
+    /// The saved subtitle section it came from. Missing on lines saved by earlier builds.
+    public var note: UUID?
 
     public init(original: String, english: String, language: String) {
         self.original = original
@@ -21,6 +23,15 @@ public struct Question: Equatable {
 }
 
 public enum Quiz {
+    /// Lines whose section still exists. Older lines are matched by their text.
+    public static func surviving(_ lines: [SavedLine], notes: [(id: UUID, text: String)]) -> [SavedLine] {
+        let ids = Set(notes.map(\.id))
+        return lines.filter { line in
+            if let note = line.note { return ids.contains(note) }
+            return notes.contains { $0.text.contains(line.original) }
+        }
+    }
+
     /// "What does this line mean?" questions, with other saved translations as wrong answers.
     public static func make<R: RandomNumberGenerator>(from lines: [SavedLine], language: String, using rng: inout R) -> [Question] {
         let pool = Array(Set(lines.map(\.english))).sorted()

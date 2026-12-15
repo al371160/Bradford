@@ -15,7 +15,7 @@ struct BradfordApp: App {
         .defaultSize(width: 1100, height: 680)
 
         Settings {
-            SettingsView().frame(width: 460, height: 380)
+            SettingsView().frame(width: 460, height: 380).dropdownHost()
                 .environmentObject(AppState.shared).preferredColorScheme(.dark)
         }
 

@@ -2,56 +2,78 @@ import SwiftUI
 
 private let hairline = Color.white.opacity(0.08)
 
-/// The start page: a blob that moves with the audio, ways to start, and what happened lately.
+/// The start page: words drifting by as they are recorded, ways to start, and what happened lately.
 struct HomePage: View {
     let open: (Note) -> Void
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var store: Store
+    @State private var scroll = ScrollOffset()
+    @State private var shown = false
 
     var body: some View {
-        let recent = store.notes.sorted { $0.date > $1.date }.prefix(8)
-        ScrollView {
+        let recent = store.notes.sorted { $0.date > $1.date }.prefix(100)
+        GeometryReader { space in
             VStack(spacing: 0) {
-                VoiceBlob(meter: state.meter, live: state.dictating || state.meetingOn || state.captionsOn)
-                    .frame(height: 220)
-                Text(status).font(.callout).foregroundStyle(.secondary)
+                // This part stays put; only the recent list below scrolls.
+                Text(status)
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .written(status, duration: 1.1)
+                    .frame(maxWidth: .infinity)
 
                 HStack(spacing: 8) {
-                    start(state.meetingOn ? "Stop meeting" : "New meeting", "person.2") { state.toggleMeeting() }
-                    start(state.captionsOn && !state.meetingOn ? "Stop transcript" : "New transcript", "captions.bubble") {
+                    start(state.meetingOn ? "Stop meeting" : "New meeting", Folder.meeting.symbol) { state.toggleMeeting() }
+                    start(state.captionsOn && !state.meetingOn ? "Stop transcript" : "New transcript", Folder.subtitles.symbol) {
                         state.toggleCaptions(record: true)
                     }
                     .disabled(state.meetingOn)
-                    start(state.dictating ? "Stop dictation" : "New dictation", "mic") { state.toggleDictation() }
+                    start(state.dictating ? "Stop dictation" : "New dictation", Folder.dictation.symbol, primary: true) { state.toggleDictation() }
                         .disabled(state.transcribing)
                 }
                 .padding(.top, 20)
+                .opacity(shown ? 1 : 0)
+                .animation(.easeIn(duration: 0.5), value: shown)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Recent activity").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.leading, 10).padding(.bottom, 8)
-                    if recent.isEmpty {
-                        Text("Nothing yet. Start with one of the buttons above.").foregroundStyle(.secondary).padding(.leading, 10)
+                Text("Recent Activity").font(.system(size: 17, design: .serif)).foregroundStyle(.secondary)
+                    .frame(maxWidth: 440, alignment: .leading)
+                    .padding(.top, 32).padding(.bottom, 6)
+                    .cascade(0, shown)
+
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        if recent.isEmpty {
+                            Text("Nothing yet. Start with one of the buttons above.").foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(recent.enumerated()), id: \.element.id) { index, note in
+                            RecentRow(note: note, open: open).cascade(index + 1, shown)
+                        }
                     }
-                    ForEach(recent) { RecentRow(note: $0, open: open) }
+                    // Equal gutters keep the rows centered and leave the scroll handle clear of them.
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 24)
                 }
-                .padding(.top, 36)
+                .thinScrollbar()
+                .frame(maxWidth: 440 + 2 * 18)
+                .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y }) { _, y in scroll.y = y }
             }
-            .frame(maxWidth: 520)
+            .padding(.top, 56)
             .frame(maxWidth: .infinity)
-            .padding(32)
         }
+        .background { WordField(column: 480, scroll: scroll, meter: state.meter) }
+        .onAppear { shown = true }
     }
 
     private var status: String {
         if state.transcribing { return "Transcribing…" }
-        if state.dictating || state.meetingOn { return "Listening to you" }
-        if state.captionsOn { return "Listening to your Mac" }
-        return "Ready when you are"
+        if state.dictating || state.meetingOn { return "Listening to you." }
+        if state.captionsOn { return "Listening to your Mac." }
+        return "Ready when you are."
     }
 
-    private func start(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: symbol, action: action).buttonStyle(Chip())
+    private func start(_ title: String, _ symbol: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(title, systemImage: symbol) }
+            .buttonStyle(Chip(primary: primary))
     }
 }
 
@@ -63,8 +85,7 @@ private struct RecentRow: View {
     var body: some View {
         Button { open(note) } label: {
             HStack(spacing: 12) {
-                Image(systemName: note.folder.symbol).frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.07), in: Circle())
+                Badge(symbol: note.folder.symbol)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(note.title).lineLimit(1)
                     Text(note.folder.title).font(.caption).foregroundStyle(.secondary)
@@ -72,61 +93,16 @@ private struct RecentRow: View {
                 Spacer()
                 Text(note.date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
             }
-            .padding(10)
-            .background(hovering ? Color.gray.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.init(top: 10, leading: 10, bottom: 10, trailing: 18))
+            .background {
+                Capsule().fill(Color.gray.opacity(hovering ? 0.14 : 0))
+                    .padding(hovering ? 0 : 4)
+                    .animation(.grow, value: hovering)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-    }
-}
-
-/// Soft layered blobs that breathe when idle and swell with the volume while recording.
-private struct VoiceBlob: View {
-    @ObservedObject var meter: LevelMeter
-    let live: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        let level = live ? CGFloat(meter.mixed.suffix(3).reduce(0, +) / 3) : 0
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            ZStack {
-                // Rings that travel outward, only while there is sound.
-                ForEach(0..<3, id: \.self) { ring in
-                    let phase = (time * 0.6 + Double(ring) / 3).truncatingRemainder(dividingBy: 1)
-                    Circle().stroke(Color.accentColor.opacity((1 - phase) * min(1, Double(level) * 2)), lineWidth: 1.5)
-                        .frame(width: 110 + 100 * phase, height: 110 + 100 * phase)
-                }
-                Blob(time: time * 0.9, wobble: 0.07 + level * 0.14).fill(Color.accentColor.opacity(0.22))
-                    .frame(width: 140, height: 140).scaleEffect(1 + level * 0.45)
-                Blob(time: -time * 1.3 + 2, wobble: 0.06 + level * 0.12).fill(Color.accentColor.opacity(0.4))
-                    .frame(width: 112, height: 112).scaleEffect(1 + level * 0.3)
-                Blob(time: time * 1.7 + 4, wobble: 0.04 + level * 0.1).fill(Color.accentColor)
-                    .frame(width: 82, height: 82).scaleEffect(1 + level * 0.2)
-            }
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: level)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct Blob: Shape {
-    var time: Double
-    var wobble: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let count = 90
-        let points = (0..<count).map { i -> CGPoint in
-            let angle = Double(i) / Double(count) * 2 * .pi
-            let wave = sin(angle * 3 + time) * 0.6 + sin(angle * 5 - time * 1.4) * 0.4
-            let radius = rect.width / 2 * (1 + wobble * CGFloat(wave))
-            return CGPoint(x: rect.midX + radius * CGFloat(cos(angle)), y: rect.midY + radius * CGFloat(sin(angle)))
-        }
-        var path = Path()
-        path.addLines(points)
-        path.closeSubpath()
-        return path
     }
 }
 
@@ -139,31 +115,38 @@ struct ListPage: View {
     @EnvironmentObject private var store: Store
     @State private var query = ""
     @State private var hovered: UUID?
+    @State private var appeared = false
+    /// Shared with the overview column so the two dividing lines meet.
+    private static let headerHeight: CGFloat = 88
 
     var body: some View {
         let all = store.notes.filter { $0.folder == folder }
         let shown = query.isEmpty ? all : all.filter { ($0.text + ($0.thoughts ?? "")).localizedCaseInsensitiveContains(query) }
         HStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    Text("Past notes").fontWeight(.semibold)
-                        .padding(.bottom, 10)
-                        .overlay(alignment: .bottom) { Rectangle().frame(height: 2) }
-                        .padding(.top, 28)
-                    Rectangle().fill(hairline).frame(height: 1)
-                    if shown.isEmpty {
-                        Text(query.isEmpty ? empty : "No matches.").foregroundStyle(.secondary).padding(.top, 20)
+            VStack(spacing: 0) {
+                // The heading and its line stay; the notes scroll underneath.
+                header.padding(.horizontal, 32).frame(height: Self.headerHeight)
+                Rectangle().fill(hairline).frame(height: 1)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if shown.isEmpty {
+                            Text(query.isEmpty ? empty : "No matches.").foregroundStyle(.secondary).padding(.top, 20)
+                        }
+                        ForEach(days(shown), id: \.0) { day, notes in
+                            Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased())
+                                .font(.system(size: 11, weight: .semibold)).kerning(0.8).foregroundStyle(.secondary)
+                                .padding(.top, 22).padding(.bottom, 8).padding(.leading, 4)
+                            ForEach(notes) { note in
+                                row(note).cascade(shown.firstIndex { $0.id == note.id } ?? 0, appeared)
+                            }
+                        }
                     }
-                    ForEach(days(shown), id: \.0) { day, notes in
-                        Text(day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()).uppercased())
-                            .font(.system(size: 11, weight: .semibold)).kerning(0.8).foregroundStyle(.secondary)
-                            .padding(.top, 22).padding(.bottom, 8).padding(.leading, 4)
-                        ForEach(notes) { row($0) }
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 32).padding(.bottom, 32)
                 }
-                .padding(32)
+                .thinScrollbar()
             }
+            .onAppear { appeared = true }
             if let note = shown.first(where: { $0.id == hovered }) ?? shown.first {
                 Rectangle().fill(hairline).frame(width: 1)
                 overview(note).frame(width: 260)
@@ -173,23 +156,28 @@ struct ListPage: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+            Text(title).font(.system(size: 26, design: .serif)).lineLimit(1)
             Spacer()
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search", text: $query).textFieldStyle(.plain)
             }
             .padding(.horizontal, 10).frame(width: 140, height: 32)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .hoverFill(rest: 0.06, over: 0.1)
             Button { open(store.note(store.add(folder, title: "New note"))) } label: { Image(systemName: "square.and.pencil") }
                 .buttonStyle(Chip()).help("New note").accessibilityLabel("New note")
+            if folder == .dictation {
+                Button(state.dictating ? "Stop dictation" : "New dictation", systemImage: folder.symbol) { state.toggleDictation() }
+                    .buttonStyle(Chip(primary: true))
+                    .disabled(state.transcribing)
+            }
             if folder == .meeting {
                 Button(state.meetingOn ? "Stop meeting" : "Start meeting", systemImage: "record.circle") { state.toggleMeeting() }
-                    .buttonStyle(Chip())
+                    .buttonStyle(Chip(primary: true))
             }
             if folder == .subtitles {
-                Button(state.captionsOn ? "Stop captions" : "Start captions", systemImage: "captions.bubble") { state.toggleCaptions() }
-                    .buttonStyle(Chip())
+                Button(state.captionsOn ? "Stop captions" : "Start captions", systemImage: folder.symbol) { state.toggleCaptions() }
+                    .buttonStyle(Chip(primary: true))
             }
         }
     }
@@ -212,8 +200,7 @@ struct ListPage: View {
         HStack(spacing: 8) {
             Button { open(note) } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "doc.text").frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                    Badge(symbol: note.folder.symbol)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(note.title).lineLimit(1)
                         Text(note.date, style: .time).font(.caption).foregroundStyle(.secondary)
@@ -223,27 +210,31 @@ struct ListPage: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Menu {
-                Button("Delete note", role: .destructive) { store.delete(note.id) }
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28)
-                .accessibilityLabel("More")
+            Dropdown(items: [DropdownItem(title: "Delete note", symbol: "trash", destructive: true) { store.delete(note.id) }]) {
+                Image(systemName: "ellipsis").foregroundStyle(.white).frame(width: 28, height: 28).hoverFill()
+            }
+            .accessibilityLabel("More")
         }
         .padding(10)
-        .background(hovered == note.id ? Color.gray.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 10))
+        .background {
+            Capsule().fill(Color.gray.opacity(hovered == note.id ? 0.14 : 0))
+                .padding(hovered == note.id ? 0 : 4)
+                .animation(.grow, value: hovered)
+        }
         .onHover { if $0 { hovered = note.id } }
     }
 
     private func overview(_ note: Note) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(note.title).font(.system(size: 16, weight: .semibold))
+                Text(note.title).font(.system(size: 16, weight: .semibold)).lineLimit(2)
                 Text(note.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
             }
-            .padding(22)
+            .padding(.horizontal, 22)
+            .frame(maxWidth: .infinity, minHeight: Self.headerHeight, maxHeight: Self.headerHeight, alignment: .leading)
             Rectangle().fill(hairline).frame(height: 1)
             VStack(alignment: .leading, spacing: 14) {
-                Text("OVERVIEW").font(.system(size: 11, weight: .semibold)).kerning(1).foregroundStyle(.secondary)
+                Text("Overview").font(.system(size: 15, design: .serif)).foregroundStyle(.secondary)
                 Text(note.body.isEmpty ? "Nothing here yet." : note.body)
                     .foregroundStyle(.primary.opacity(0.8)).lineSpacing(6).lineLimit(14)
             }
@@ -268,37 +259,42 @@ struct NotePage: View {
         let tabbed = note.folder != .dictation
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                recents(siblings)
+                Button("Back", systemImage: "chevron.left") { show(nil) }
+                    .buttonStyle(Chip())
                 Spacer()
-                Menu {
-                    Button("Copy text") {
+                Dropdown(items: [
+                    DropdownItem(title: "Copy text", symbol: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(note.text, forType: .string)
-                    }
-                    Button("Delete note", role: .destructive) { show(nil); store.delete(note.id) }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 30).accessibilityLabel("More")
+                    },
+                    DropdownItem(title: "Delete note", symbol: "trash", destructive: true) { show(nil); store.delete(note.id) },
+                ]) {
+                    Image(systemName: "ellipsis").foregroundStyle(.white).frame(width: 28, height: 28).hoverFill()
+                }
+                .accessibilityLabel("More")
                 arrow("chevron.left", "Newer note", index > 0 ? siblings[index - 1].id : nil)
                 arrow("chevron.right", "Older note", index + 1 < siblings.count ? siblings[index + 1].id : nil)
             }
             .padding(20)
 
             VStack(alignment: .leading, spacing: 12) {
-                TextField("Title", text: Binding(get: { note.title }, set: { store.rename(note.id, $0) }))
-                    .textFieldStyle(.plain).font(.system(size: 34, design: .serif))
                 HStack(spacing: 8) {
                     chip(Text(note.date.formatted(.dateTime.month(.abbreviated).day())))
                     chip(Text("\(Image(systemName: note.folder.symbol))  \(note.folder.title)"))
                 }
+                TextField("Title", text: Binding(get: { note.title }, set: { store.rename(note.id, $0) }))
+                    .textFieldStyle(.plain).font(.system(size: 30, design: .serif))
                 if tabbed {
-                    HStack(spacing: 24) {
-                        tab("My thoughts", on: thinking) { thinking = true }
+                    HStack(spacing: 12) {
+                        tab("My Thoughts", on: thinking) { thinking = true }
                         tab("Transcript", on: !thinking) { thinking = false }
                     }
                     .padding(.top, 10)
                 }
             }
             .padding(.horizontal, 32)
+            // Without tabs under it, the title needs its own space above the line.
+            .padding(.bottom, tabbed ? 0 : 12)
             .frame(maxWidth: 680, alignment: .leading)
             Rectangle().fill(hairline).frame(height: 1).padding(.horizontal, 12)
 
@@ -320,22 +316,8 @@ struct NotePage: View {
         }
     }
 
-    private func recents(_ siblings: [Note]) -> some View {
-        Menu {
-            Button("All \(note.folder.title.lowercased())") { show(nil) }
-            Section("Recent") {
-                ForEach(siblings.prefix(10)) { other in
-                    Button("\(other.title) · \(other.date.formatted(date: .abbreviated, time: .shortened))") { show(other.id) }
-                }
-            }
-        } label: {
-            Label("Recent", systemImage: "list.bullet")
-        }
-        .menuStyle(.button).buttonStyle(Chip()).menuIndicator(.hidden).fixedSize()
-    }
-
     private func arrow(_ symbol: String, _ title: String, _ target: UUID?) -> some View {
-        Button { show(target) } label: { Image(systemName: symbol).frame(width: 26, height: 26).contentShape(Rectangle()) }
+        Button { show(target) } label: { Image(systemName: symbol).frame(width: 28, height: 28).hoverFill() }
             .buttonStyle(.plain).disabled(target == nil).help(title).accessibilityLabel(title)
     }
 
@@ -350,19 +332,23 @@ struct NotePage: View {
             Text(title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary)
                 .padding(.bottom, 10)
                 .overlay(alignment: .bottom) { Rectangle().frame(height: 2).opacity(on ? 1 : 0) }
-                .contentShape(Rectangle())
+                .padding(.horizontal, 6).padding(.top, 5)
+                .hoverFill(over: 0.07)
         }
         .buttonStyle(.plain)
+        .animation(.fade, value: on)
     }
 
     private var tools: some View {
         HStack(spacing: 4) {
-            Menu {
-                Button("Heading") { editor.style(size: 19, bold: true) }
-                Button("Body") { editor.style(size: 15, bold: false) }
-                Button("Bulleted line") { editor.view?.insertText("• ", replacementRange: editor.view?.selectedRange() ?? NSRange()) }
-            } label: { Image(systemName: "textformat") }
-                .menuStyle(.borderlessButton).frame(width: 44).help("Text style")
+            Dropdown(items: [
+                DropdownItem(title: "Heading") { editor.style(size: 19, bold: true) },
+                DropdownItem(title: "Body") { editor.style(size: 15, bold: false) },
+                DropdownItem(title: "Bulleted line") { editor.view?.insertText("• ", replacementRange: editor.view?.selectedRange() ?? NSRange()) },
+            ]) {
+                Image(systemName: "textformat").frame(width: 28, height: 28).hoverFill()
+            }
+            .help("Text style").accessibilityLabel("Text style")
             tool("Bold", "bold") { editor.toggle(.boldFontMask) }
             tool("Italic", "italic") { editor.toggle(.italicFontMask) }
             tool("Highlight", "highlighter") { editor.highlight() }
@@ -374,16 +360,7 @@ struct NotePage: View {
     }
 
     private func tool(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 26).contentShape(Rectangle()) }
+        Button(action: action) { Image(systemName: symbol).frame(width: 28, height: 28).hoverFill() }
             .buttonStyle(.plain).help(title).accessibilityLabel(title)
-    }
-}
-
-private struct Chip: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 11).frame(height: 32)
-            .background(Color.white.opacity(configuration.isPressed ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8))
-            .fixedSize()
     }
 }

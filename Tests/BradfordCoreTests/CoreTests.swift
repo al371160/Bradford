@@ -22,6 +22,11 @@ import Testing
     #expect(!second)
 }
 
+@Test func wordsSplitOneAtATimeWithoutSpeakerLabels() {
+    #expect(Words.split("You: Hello, world!\nOthers: good night") == ["Hello", "world", "good", "night"])
+    #expect(Words.split("今天天气很好").count > 1)
+}
+
 @Test func segmenterCutsAtPauseAndIgnoresSilence() {
     var s = Segmenter()
     let silence = [Float](repeating: 0, count: 16_000)
@@ -59,4 +64,33 @@ import Testing
     let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
     #expect(OverlayAnchor.nearest(to: CGPoint(x: 480, y: 40), in: screen) == .bottom)
     #expect(OverlayAnchor.nearest(to: CGPoint(x: 990, y: 420), in: screen) == .right)
+}
+
+@Test func cleanupRemovesStuttersAndAppliesCorrections() {
+    #expect(Cleanup.dictation("Um, I, I want to, uh, go") == "I want to, go")
+    #expect(Cleanup.dictation("th- the plan I want I want to keep") == "The plan I want to keep")
+    #expect(Cleanup.dictation("Meet at three, no wait, four.") == "Meet at four.")
+    #expect(Cleanup.dictation("Send it to Bob, I mean send it to Alice") == "Send it to Alice")
+    #expect(Cleanup.dictation("Call Sam. Buy milk, scratch that. Thanks") == "Call Sam. Thanks")
+    // Things that only look like mistakes stay.
+    #expect(Cleanup.dictation("I had had enough, it was very very good") == "I had had enough, it was very very good")
+    #expect(Cleanup.dictation("You know what I mean") == "You know what I mean")
+}
+
+@Test func pauseCutterKeepsEverySample() {
+    var cutter = PauseCutter()
+    let speech = (0..<48_000).map { Float(sin(Double($0) * 0.2)) * 0.1 }
+    let silence = [Float](repeating: 0, count: 16_000)
+    let pieces = cutter.append(speech + silence + speech)
+    #expect(pieces.count == 1)
+    #expect(pieces.joined().count + cutter.rest().count == speech.count * 2 + silence.count)
+}
+
+@Test func deletedSubtitlesLeaveLearn() {
+    let kept = UUID(), gone = UUID()
+    var a = SavedLine(original: "a", english: "1", language: "ja"); a.note = kept
+    var b = SavedLine(original: "b", english: "2", language: "ja"); b.note = gone
+    let old = SavedLine(original: "old", english: "3", language: "es")
+    let lost = SavedLine(original: "lost", english: "4", language: "es")
+    #expect(Quiz.surviving([a, b, old, lost], notes: [(kept, "Title\nold\nthree")]) == [a, old])
 }

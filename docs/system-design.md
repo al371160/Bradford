@@ -62,7 +62,7 @@ Both will be changeable in Settings.
 Dark gray with blue accents. A semi-transparent frosted sidebar surrounds an inset, rounded content panel.
 
 - **Sidebar:** Home; Notes folders (Meeting notes, Dictation, Saved subtitles) with counts; Learn.
-- **Home:** a blob that moves with the audio, New meeting, New transcript and New dictation buttons, and recent activity. Dictation has its own language setting, separate from the captions audio language.
+- **Home:** a fixed status line and buttons over a scrolling recent list, and words from the current recording drifting one at a time around the content column, New meeting, New transcript and New dictation buttons, and recent activity. Dictation has its own language setting, separate from the captions audio language.
 - **Notes folders:** a homepage of past notes grouped by day, with an overview of the hovered note. A note opens full width with a serif title, a Recent menu, and (except dictation) My thoughts and Transcript tabs. There is no Summary tab yet.
 - **Learn:** language quizzes made from saved subtitles, grouped by detected language.
 - **Toolbar:** new, delete, search, text styles, bold, italic, highlight, checklist and table.
@@ -168,6 +168,8 @@ Models download once; after that the features are meant to work offline.
 
 - Storage is a single JSON file in `~/Library/Application Support/Bradford`, not SwiftData. Audio is not kept.
 - Shortcuts use `NSEvent` monitors rather than `CGEventTap`.
-- Captions appear once per phrase (at a pause, or every 7 seconds); there is no draft line yet.
+- Captions finalise at each pause (or every 6 seconds), with a draft line while the sentence is spoken.
 - Not built yet: meeting summaries, filler-word cleanup, shortcut and microphone settings.
 - Learn builds multiple-choice questions directly from saved subtitles, without a local LLM.
+
+Latency and cleanup: dictation is transcribed phrase by phrase while recording; captions show a draft while a sentence is spoken; stutters, hesitations and spoken corrections are removed by rules, not a language model. Deleting a saved subtitle section removes its lines from Learn.

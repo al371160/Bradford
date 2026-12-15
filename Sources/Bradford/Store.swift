@@ -5,16 +5,16 @@ enum Folder: String, Codable, CaseIterable {
     case meeting, dictation, subtitles
     var title: String {
         switch self {
-        case .meeting: "Meeting notes"
+        case .meeting: "Meeting Notes"
         case .dictation: "Dictation"
-        case .subtitles: "Saved subtitles"
+        case .subtitles: "Saved Subtitles"
         }
     }
     var symbol: String {
         switch self {
-        case .meeting: "person.2"
-        case .dictation: "mic"
-        case .subtitles: "captions.bubble"
+        case .meeting: "person.3.fill"
+        case .dictation: "waveform"
+        case .subtitles: "quote.bubble.fill"
         }
     }
 }
@@ -58,6 +58,8 @@ final class Store: ObservableObject {
             let contents = try JSONDecoder().decode(Contents.self, from: data)
             notes = contents.notes
             lines = contents.lines
+            // Lines left behind by sections deleted in earlier builds.
+            prune()
         } catch {
             // Keep the unreadable file instead of overwriting it at the next save.
             try? FileManager.default.moveItem(at: file, to: Self.folder.appendingPathComponent("library-unreadable-\(Int(Date().timeIntervalSince1970)).json"))
@@ -139,7 +141,12 @@ final class Store: ObservableObject {
 
     func delete(_ id: UUID) {
         notes.removeAll { $0.id == id }
+        prune()
         scheduleSave()
+    }
+
+    private func prune() {
+        lines = Quiz.surviving(lines, notes: notes.filter { $0.folder == .subtitles }.map { ($0.id, $0.text) })
     }
 
     func save(_ line: SavedLine) {

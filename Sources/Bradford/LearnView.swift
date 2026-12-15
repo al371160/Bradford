@@ -12,12 +12,19 @@ struct LearnView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Learn").font(.system(size: 28, weight: .bold))
+            Text("Learn").font(.system(size: 28, design: .serif))
             Text("Quizzes made from your saved subtitles.").foregroundStyle(.secondary)
-            Picker("Language", selection: $language) {
-                ForEach(languages, id: \.0) { Text($0.1).tag($0.0) }
+            Dropdown(items: languages.map { code, name in
+                DropdownItem(title: name, checked: code == language) { language = code }
+            }) {
+                HStack(spacing: 8) {
+                    Text(languages.first { $0.0 == language }?.1 ?? "")
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12).frame(height: 32)
+                .hoverFill(rest: 0.07, over: 0.14)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+            .accessibilityLabel("Language")
             if quiz.isEmpty {
                 Text("Turn on “Save subtitles for Learn” and watch something in this language. A quiz needs at least three saved lines.")
                     .foregroundStyle(.secondary).frame(maxWidth: 420, alignment: .leading)
@@ -30,7 +37,9 @@ struct LearnView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear(perform: rebuild)
         .onChange(of: language) { rebuild() }
-        .onChange(of: store.lines.count) { if quiz.isEmpty { rebuild() } }
+        .onChange(of: store.lines.count) { old, new in
+            if quiz.isEmpty || new < old { rebuild() }
+        }
     }
 
     private func rebuild() {
@@ -49,6 +58,8 @@ struct LearnView: View {
                     Text(q.choices[i]).frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                         .background(color(i, q), in: RoundedRectangle(cornerRadius: 9))
+                        .hoverFill(radius: 9, over: chosen == nil ? 0.08 : 0)
+                        .animation(.fade, value: chosen)
                         .overlay(RoundedRectangle(cornerRadius: 9).stroke(.gray.opacity(0.6)))
                         .contentShape(Rectangle())
                 }
@@ -59,6 +70,7 @@ struct LearnView: View {
                     Text(chosen == q.answer ? "Correct" : "Not quite. The answer is highlighted.")
                     Spacer()
                     Button("Next") { index += 1; self.chosen = nil }
+                        .buttonStyle(Chip(primary: true))
                 }
             }
         }
